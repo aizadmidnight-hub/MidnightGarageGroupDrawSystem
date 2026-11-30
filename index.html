@@ -1167,7 +1167,7 @@
     const FIREBASE_CONFIG = {
       databaseURL: "https://mg-luckydraw-default-rtdb.asia-southeast1.firebasedatabase.app"
     };
-    const ADMIN_PASSWORD = "75944624";
+    const ADMIN_PASSWORDS = ["75944624", "tsr123"];
     const LIVE_PATH = "midnightGarageGroupDrawLiveV1"; // Path khusus Group Draw
     let appRole = null, firebaseReady = false, database = null, liveRef = null;
     let applyingRemote = false, liveAnimationTimer = null, lastDrawEventId = null;
@@ -2280,7 +2280,7 @@
     window.addEventListener('beforeunload', stopSpinSound);
 
     document.getElementById('chooseAdmin').addEventListener('click', () => { adminLogin.hidden=false; document.getElementById('adminPassword').focus(); });
-    document.getElementById('adminLoginBtn').addEventListener('click', () => { if(document.getElementById('adminPassword').value===ADMIN_PASSWORD) enterAdmin(); else gateStatus.textContent='Password Admin salah.'; });
+    document.getElementById('adminLoginBtn').addEventListener('click', () => { if(ADMIN_PASSWORDS.includes(document.getElementById('adminPassword').value)) enterAdmin(); else gateStatus.textContent='Password Admin salah.'; });
     document.getElementById('adminPassword').addEventListener('keydown', e => { if(e.key==='Enter') document.getElementById('adminLoginBtn').click(); });
     document.getElementById('chooseLive').addEventListener('click', enterLive);
     loadState();
