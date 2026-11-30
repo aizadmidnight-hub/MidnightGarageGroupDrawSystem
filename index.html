@@ -912,6 +912,11 @@
     .transfer-group ol { margin: 0; padding-left: 22px; line-height: 1.7; font-size: 13px; }
     .transfer-error { color: var(--warning) !important; }
     .transfer-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+    .group-sync-panel { margin:0 0 18px;padding:12px 16px;border:1px solid var(--line);border-radius:14px;background:rgba(15,30,49,.92);font-size:14px;line-height:1.6;overflow-wrap:anywhere; }
+    .group-sync-panel p { margin:0; } .group-sync-panel details { margin-top:8px;color:var(--muted); } .group-sync-panel summary { cursor:pointer; }
+    .group-sync-panel button { margin:8px 6px 0 0;padding:8px 12px; } #groupSyncStatus[data-status="waiting"] { color:#ffe0a0;border-color:rgba(255,189,74,.4); }
+    #groupSyncStatus[data-status="error"] { color:#ffd0d6;border-color:rgba(255,101,119,.5); } [data-draft="true"] { border-color:var(--warning) !important; }
+    body.live-mode #groupDiscardDrafts { display:none !important; }
   </style>
 </head>
 <body>
@@ -942,13 +947,21 @@
         </div>
       </div>
       <div class="hero-right">
-        <div class="status-pill"><span class="status-dot"></span> Data disimpan automatik</div>
+        <div class="status-pill" id="groupSyncStatus" role="status" aria-live="polite">MENUNGGU SAMBUNGAN</div>
         <div class="sponsor-box">
           <img src="sponsor.png" alt="Sponsor" class="sponsor-logo" onerror="this.parentElement.style.display='none'" />
         </div>
       </div>
     </header>
-
+    <aside class="group-sync-panel">
+      <p id="groupSyncNotice" role="status" aria-live="polite">Data terkini dimuatkan selepas memilih ADMIN atau LIVE.</p>
+      <button id="groupSyncRetry" class="secondary-btn" type="button" hidden>Cuba Sambung Semula</button>
+      <button id="groupDiscardDrafts" class="secondary-btn" type="button" hidden>Guna Data Terkini</button>
+      <details><summary>Info Penyegerakan Admin</summary>
+        <p>Semua admin dan LIVE menerima tetapan, senarai nama, pasukan, keputusan cabutan, Undo dan Reset secara langsung apabila bersambung. Perubahan teks disimpan automatik selepas selesai menaip. Tunggu Berjaya disimpan sebelum mencabut atau menutup halaman.</p>
+        <p>Setiap cabutan disahkan server sebelum animasi bermula. Sepanjang cabutan, cabutan lain dikunci. Keputusan tetap disimpan jika peranti pencabut terputus selepas pengesahan. Jika ruangan sama diubah admin lain, draf dikekalkan untuk semakan. Guna Data Terkini membuang draf peranti ini sahaja. Semua admin perlu menggunakan GROUP SYNC 1 yang sama.</p>
+      </details>
+    </aside>
     <div id="setupPage" class="page-view active">
       <div class="page-step-bar">
         <div class="page-step-info">
@@ -1126,8 +1139,6 @@
     </div>
   </dialog>
 
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script>
   (() => {
     const STORAGE_KEY = 'midnightGarageFlexibleListsV1';
@@ -1261,101 +1272,28 @@
         return true;
       } catch (e) { gateStatus.textContent = 'Firebase error: ' + e.message; return false; }
     };
-    const enterAdmin = () => {
-      if (!firebaseReady && !initFirebase()) return;
-      appRole = 'admin'; gate.classList.add('hidden'); document.body.classList.remove('live-mode');
-      // Ambil data server jika ada, jika tiada publish data local yang telah dimuatkan.
-      liveRef.once('value').then(snap => {
-        const remote = snap.val();
-        if (remote && remote.state && remote.state.categories?.length) {
-          applyingRemote = true; state = remote.state; loadRemoteStateFixups(); applyingRemote = false; render();
-        } else { publishState(); }
-      }).catch(e => showToast('Firebase: ' + e.message, true));
-    };
-    const enterLive = () => {
-      if (!initFirebase()) return;
-      appRole = 'live'; document.body.classList.add('live-mode'); gate.classList.add('hidden');
-      el.setupPage.classList.remove('active'); el.drawPage.classList.add('active'); currentView='draw';
-            liveRef.on('value', snap => {
-        const remote = snap.val();
-        if (!remote) { gateStatus.textContent = 'Menunggu Admin memulakan sistem...'; return; }
-        const isRolling = remote.drawEvent && remote.drawEvent.status === 'rolling';
-        if (remote.state && !isRolling) {
-          applyingRemote = true;
-          state = remote.state;
-          loadRemoteStateFixups();
-          applyingRemote = false;
-          render({ preserveDrawMessage: true });
-          switchPageLive();
-        }
-        if (remote.drawEvent) {
-          receiveDrawEvent(remote.drawEvent);
-        }
-      }, error => showToast('Live sync error: ' + error.message, true));
-
-    };
-        const loadRemoteStateFixups = () => {
-      state.drawing = false;
-      state.listTypes = sanitizeListTypes(state.listTypes);
-      ensureActiveList();
-      if (!Array.isArray(state.categories) || !state.categories.length) {
-        state.categories = [defaultCategory(0, state.listTypes)];
-      } else {
-        state.categories = state.categories.map((cat, idx) => sanitizeCategory(cat, idx, state.listTypes));
-      }
-    };
-
+    const enterAdmin = () => enterGroupRole('admin');
+    const enterLive = () => enterGroupRole('live');
     const switchPageLive = () => { currentView='draw'; el.setupPage.classList.remove('active'); el.drawPage.classList.add('active'); updatePageDescription(); };
-    const publishState = () => { if(appRole==='admin' && firebaseReady && liveRef && !applyingRemote) liveRef.child('state').set(JSON.parse(JSON.stringify(state))).catch(e=>showToast('Sync gagal: '+e.message,true)); };
-    const publishDrawEvent = event => { if(appRole==='admin' && firebaseReady && liveRef) liveRef.child('drawEvent').set(event).catch(e=>showToast('Sync cabutan gagal: '+e.message,true)); };
-          const receiveDrawEvent = event => {
-      const eventKey = `${event?.id || ''}_${event?.status || ''}`;
-      if (appRole !== 'live' || !event || eventKey === lastDrawEventId) return;
-      lastDrawEventId = eventKey;
+    const receiveDrawEvent = event => {
+      if (!appRole || !event) return;
+      const key = `${event.id || ''}_${event.status || ''}`;
+      if (key === lastDrawEventId) return;
+      lastDrawEventId = key;
+      clearInterval(liveAnimationTimer); clearTimeout(revealTimer);
       if (event.status === 'rolling') {
-        clearInterval(liveAnimationTimer);
-        el.pickedName.classList.remove('winner');
-        el.pickedName.classList.add('rolling');
-        el.drawEyebrow.textContent = event.label || 'Sedang membuat cabutan...';
-        el.destination.textContent = '';
-        startSpinSound();
-                const rawRolling = Array.isArray(event.rollingNames) ? event.rollingNames.join('\n') : (event.rollingNames || getCategory()?.inputs?.[event.listId] || '');
-        const names = normalizeLines(rawRolling);
-
-        const count = Number(event.count) || 1;
-        const endAt = Number(event.startedAt) + Number(event.duration || 1000);
-        let idx = 0;
-        const spin = () => {
-          if (Date.now() >= endAt) { clearInterval(liveAnimationTimer); return; }
-          if (!names.length) return;
-          const batch = [];
-          for (let i = 0; i < count; i++) {
-            batch.push({ name: names[(idx + i) % names.length] });
-          }
-          idx = (idx + 1) % names.length;
-          renderDrawNames(batch, false);
-        };
-        spin();
-        liveAnimationTimer = setInterval(spin, 65);
-      } else if (event.status === 'done') {
-        clearInterval(liveAnimationTimer);
-        stopSpinSound();
-        el.pickedName.classList.remove('rolling');
-        state.drawing = false;
-        render({ preserveDrawMessage: true });
-        renderDrawNames((event.winners || []).map(name => ({ name, teamName: event.teamName })), true);
-        el.pickedName.classList.remove('winner');
-        void el.pickedName.offsetWidth;
-        el.pickedName.classList.add('winner');
-        el.drawEyebrow.textContent = event.label || 'Cabutan selesai';
-        el.destination.textContent = event.destination || '';
-      } else if (event.status === 'reset') {
-        clearInterval(liveAnimationTimer);
-        stopSpinSound();
-        showIdleLogo();
-        el.destination.textContent = '';
-        el.drawEyebrow.textContent = 'Menunggu cabutan';
-      }
+        switchPageLive();
+        const remaining = Number(event.startedAt) + Number(event.duration || ROLL_DURATION) - serverNow();
+        if (remaining <= 0) { revealGroupDraw(event); return; }
+        el.pickedName.classList.remove('winner'); el.pickedName.classList.add('rolling');
+        el.drawEyebrow.textContent = event.label || 'Sedang membuat cabutan...'; el.destination.textContent = ''; startSpinSound();
+        const names = normalizeLines(Array.isArray(event.rollingNames) ? event.rollingNames.join('\n') : event.rollingNames || '');
+        const count = Number(event.count) || 1; let index = 0;
+        const spin = () => { if (names.length) { renderDrawNames(Array.from({length:count},(_,i)=>({name:names[(index+i)%names.length]})), false); index=(index+1)%names.length; } };
+        spin(); liveAnimationTimer = setInterval(spin,65);
+        revealTimer = setTimeout(() => { if (sharedEvent?.id === event.id) revealGroupDraw(event); },remaining);
+      } else if (event.status === 'done') revealGroupDraw(event);
+      else if (event.status === 'reset') { stopSpinSound(); showIdleLogo(); el.pickedName.classList.remove('rolling','winner'); el.destination.textContent=''; el.drawEyebrow.textContent='Menunggu cabutan'; }
     };
 
     const el = {
@@ -1429,12 +1367,7 @@
       el.pickedName.innerHTML = '<img src="logo.png" alt="Logo" class="idle-logo">';
     };
 
-    const saveState = () => {
-      if (appRole !== 'live') {
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (error) { console.warn('Tidak dapat menyimpan data:', error); }
-      }
-      publishState();
-    };
+    const saveState = options => saveSharedState(options);
 
     const sanitizeListTypes = (items) => {
       const used = new Set();
@@ -1618,6 +1551,286 @@
       }
     };
 
+    // GROUP MULTI-ADMIN SYNC. Server snapshots are authoritative; login never publishes a cache.
+    const cloneDraw = value => JSON.parse(JSON.stringify(value));
+    const stableDraw = value => JSON.stringify(value, (key, item) => item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.keys(item).sort().reduce((out, name) => { if (item[name] !== undefined) out[name] = item[name]; return out; }, {}) : item);
+    const equalDraw = (a, b) => stableDraw(a) === stableDraw(b);
+    const emptySharedDraw = () => {
+      const listTypes = defaultListTypes();
+      return { appTitle: DEFAULT_TITLE, activeCategory: 0, activeListId: listTypes[0].id, assignmentMode: 'auto', drawCount: 1, drawing: false, listTypes,
+        categories: [0, 1].map(i => ({ id: `category-default-${i}`, name: `Kategori ${i + 1}`, inputs: emptyMap(listTypes, () => ''),
+          teams: [0, 1].map(t => ({ id: `team-default-${i}-${t}`, name: `Team ${teamLetter(t)}`, members: emptyMap(listTypes, () => []) })),
+          nextTeamIndex: emptyMap(listTypes, () => 0), manualTeamId: `team-default-${i}-0`, history: [] })) };
+    };
+    const readSharedDraw = raw => {
+      if (raw == null) return emptySharedDraw();
+      const idsValid = items => Array.isArray(items) && items.length && new Set(items.map(x => x?.id)).size === items.length &&
+        items.every(x => typeof x?.id === 'string' && x.id && !['__proto__', 'constructor', 'prototype'].includes(x.id));
+      if (!idsValid(raw.listTypes) || !idsValid(raw.categories) || raw.categories.some(c => !idsValid(c.teams) || c.teams.length < 2 || (c.history != null && !Array.isArray(c.history)))) throw new Error('INVALID_DRAW_DATA');
+      const listTypes = sanitizeListTypes(raw.listTypes);
+      return { appTitle: String(raw.appTitle || DEFAULT_TITLE), activeCategory: Math.min(Math.max(0, Number(raw.activeCategory) || 0), raw.categories.length - 1),
+        activeListId: listTypes.some(x => x.id === raw.activeListId) ? raw.activeListId : listTypes[0].id,
+        assignmentMode: raw.assignmentMode === 'manual' ? 'manual' : 'auto', drawCount: ALLOWED_DRAW_COUNTS.includes(Number(raw.drawCount)) ? Number(raw.drawCount) : 1,
+        drawing: false, listTypes, categories: raw.categories.map((c, i) => sanitizeCategory(c, i, listTypes)) };
+    };
+    const drawMeta = raw => ({ protocol: Number(raw?._sync?.protocol) || 0, revision: Number(raw?._sync?.revision) || 0 });
+    const pathValue = (data, path) => {
+      let node = data;
+      for (const key of path) {
+        node = Array.isArray(node) ? node.find(x => x?.id === key) : node && Object.hasOwn(node, key) ? node[key] : undefined;
+        if (node === undefined) return undefined;
+      }
+      return node;
+    };
+    const setPathValue = (data, path, value) => {
+      const parent = pathValue(data, path.slice(0, -1));
+      if (!parent || Array.isArray(parent) || !Object.hasOwn(parent, path.at(-1))) throw new Error('FIELD_REMOVED');
+      parent[path.at(-1)] = value;
+    };
+    let sharedDraw = null, sharedMeta = { protocol: 0, revision: 0 }, sharedEvent = null;
+    let drawConnected = false, drawHydrated = false, drawSaving = false, drawHydrating = false, drawAttached = false;
+    let drawSyncError = '', drawSyncIssue = '', drawSavedAt = '', serverOffset = 0, inFlightKind = '';
+    let drawConnectionRef = null, drawOffsetRef = null, fieldSaveTimer = null, revealTimer = null, finishingEvent = '';
+    const fieldDrafts = new Map();
+    const serverNow = () => Date.now() + serverOffset;
+    const drawOnline = () => drawConnected && navigator.onLine !== false;
+    const drawLocked = () => sharedEvent?.status === 'rolling';
+    const syncKey = path => JSON.stringify(path);
+    const mergeDrawChange = (raw, change, now) => {
+      const data = readSharedDraw(raw?.state), meta = drawMeta(raw);
+      if (meta.protocol > 2) return { conflict: 'Versi sistem telah berubah. Muat semula halaman.' };
+      if (change.kind === 'finish') {
+        if (raw?.drawEvent?.id !== change.eventId || raw.drawEvent.status !== 'rolling') return { obsolete: true };
+        if (now < Number(raw.drawEvent.startedAt) + Number(raw.drawEvent.duration)) return { obsolete: true };
+        return { data, event: { ...raw.drawEvent, status: 'done' } };
+      }
+      if (raw?.drawEvent?.status === 'rolling') return { conflict: 'Cabutan sedang dijalankan oleh admin lain. Tunggu keputusan disahkan dahulu.' };
+      if (change.kind === 'fields') {
+        const next = cloneDraw(data);
+        for (const field of change.fields) {
+          if (pathValue(data, field.path) === undefined || !equalDraw(pathValue(data, field.path), field.expected)) return { conflict: 'Ruangan ini telah diubah oleh admin lain. Draf anda belum disimpan. Semak data terkini dahulu.' };
+          setPathValue(next, field.path, field.value);
+        }
+        if (!Number.isInteger(next.activeCategory) || !next.categories[next.activeCategory] || !next.listTypes.some(l => l.id === next.activeListId) ||
+            next.categories.some(c => !c.teams.some(t => t.id === c.manualTeamId))) return { conflict: 'Kategori, senarai atau pasukan telah berubah. Semak tetapan terkini dahulu.' };
+        return { data: next, event: raw?.drawEvent || null };
+      }
+      if (!equalDraw(data, change.expected)) return { conflict: 'Data telah diubah oleh admin lain. Perubahan anda belum disimpan. Semak data terkini dahulu.' };
+      if (change.kind === 'replace') return { data: cloneDraw(change.next), event: change.resetDraw ? { id: change.id, status: 'reset' } : raw?.drawEvent || null };
+      if (change.kind !== 'draw') throw new Error('UNKNOWN_CHANGE');
+      const next = cloneDraw(data), category = next.categories.find(c => c.id === change.categoryId);
+      if (!category || !next.listTypes.some(l => l.id === change.listId)) return { conflict: 'Kategori atau senarai cabutan telah berubah.' };
+      const names = normalizeLines(category.inputs[change.listId]), count = change.winners.length;
+      if (!count || count !== next.drawCount || !ALLOWED_DRAW_COUNTS.includes(count) || new Set(change.winners).size !== count || !change.winners.every(n => names.includes(n))) throw new Error('INVALID_WINNERS');
+      const assigned = new Set(category.teams.flatMap(t => t.members[change.listId]).map(n => n.toLocaleLowerCase('ms')));
+      if (change.winners.some(n => assigned.has(n.toLocaleLowerCase('ms')))) return { conflict: 'Nama terpilih sudah berada dalam pasukan. Semak senarai nama sebelum mencabut semula.' };
+      let teamIndex = next.assignmentMode === 'manual' ? category.teams.findIndex(t => t.id === category.manualTeamId) : category.nextTeamIndex[change.listId] % category.teams.length;
+      if (teamIndex < 0) teamIndex = 0;
+      const team = category.teams[teamIndex], previousNextTeamIndex = category.nextTeamIndex[change.listId];
+      team.members[change.listId].push(...change.winners);
+      const picked = new Set(change.winners.map(n => n.toLocaleLowerCase('ms')));
+      category.inputs[change.listId] = names.filter(n => !picked.has(n.toLocaleLowerCase('ms'))).join('\n');
+      category.history.push({ batchId: change.batchId, listId: change.listId, names: [...change.winners], teamId: team.id, assignmentMode: next.assignmentMode, previousNextTeamIndex });
+      if (next.assignmentMode === 'auto') category.nextTeamIndex[change.listId] = (teamIndex + 1) % category.teams.length;
+      const label = next.listTypes.find(l => l.id === change.listId).label;
+      return { data: next, event: { id: change.id, status: 'rolling', categoryId: category.id, categoryName: category.name, listId: change.listId,
+        teamId: team.id, teamName: team.name, batchId: change.batchId, count, winners: [...change.winners], rollingNames: names,
+        previousNextTeamIndex, startedAt: firebase.database.ServerValue.TIMESTAMP, duration: ROLL_DURATION,
+        label: `Sedang membuat cabutan ${count} nama...`, doneLabel: count === 1 ? `${label} terpilih` : `${count} ${label} terpilih`,
+        destination: count === 1 ? `Masuk ${team.name}` : `Semua masuk ${team.name}` } };
+    };
+    const visibleDrawState = (data, event) => {
+      const visible = cloneDraw(data);
+      if (event?.status === 'rolling' && serverNow() < Number(event.startedAt) + Number(event.duration)) {
+        const c = visible.categories.find(c => c.id === event.categoryId), t = c?.teams.find(t => t.id === event.teamId);
+        if (c && t && c.history.some(h => h.batchId === event.batchId)) {
+          for (const name of event.winners || []) { const index = t.members[event.listId].lastIndexOf(name); if (index >= 0) t.members[event.listId].splice(index, 1); }
+          c.inputs[event.listId] = (event.rollingNames || []).join('\n'); c.history = c.history.filter(h => h.batchId !== event.batchId); c.nextTeamIndex[event.listId] = event.previousNextTeamIndex;
+        }
+        visible.drawing = true;
+      }
+      return visible;
+    };
+    const updateGroupSyncUi = () => {
+      const writeBlocked = appRole !== 'admin' || !drawHydrated || !drawOnline() || !!drawSyncError || drawSaving || drawLocked() || fieldDrafts.size > 0;
+      const textBlocked = appRole !== 'admin' || !drawHydrated || !drawOnline() || !!drawSyncError || drawLocked() || (drawSaving && inFlightKind !== 'fields');
+      document.querySelectorAll('#setupPage button, #setupPage input, #setupPage textarea, #setupPage select, #drawPage button, #drawPage select').forEach(node => {
+        if (['goToDrawBtn', 'backToSetupBtn', 'summaryBtn'].includes(node.id)) return;
+        const isText = ['INPUT', 'TEXTAREA'].includes(node.tagName);
+        const ownDisabled = (node.id === 'undoBtn' && !getCategory()?.history.length) || (node.id === 'deleteCategoryBtn' && state.categories.length <= 1) ||
+          (node.hasAttribute('data-remove-list-id') && state.listTypes.length <= 1) || (node.hasAttribute('data-remove-team-index') && getCategory()?.teams.length <= 2);
+        node.disabled = !!ownDisabled || (isText ? textBlocked : writeBlocked);
+      });
+      document.getElementById('exportTournamentBtn').disabled = writeBlocked;
+      let label = 'MENYAMBUNG…', message = 'Memuatkan data server. Penyuntingan dibuka selepas data dan sambungan disahkan.', status = 'waiting';
+      if (drawSyncError) { label = 'RALAT PENYEGERAKAN'; message = drawSyncError; status = 'error'; }
+      else if (!drawOnline() && appRole) { label = drawSaving ? 'SIMPANAN BELUM DISAHKAN' : 'TIADA SAMBUNGAN'; message = drawSaving ? 'Sambungan terputus semasa menyimpan. Biarkan halaman terbuka sehingga simpanan disahkan semula.' : 'Paparan mungkin belum terkini. Penyuntingan dihentikan sehingga sambungan kembali.'; status = 'error'; }
+      else if (drawSaving) { label = 'SEDANG MENYIMPAN…'; message = 'Tunggu pengesahan server sebelum memulakan cabutan atau menutup halaman.'; }
+      else if (drawLocked()) { label = 'CABUTAN SEDANG BERJALAN'; message = 'Semua admin dan LIVE menerima cabutan yang sama. Cabutan lain dikunci sehingga keputusan disahkan.'; }
+      else if (drawSyncIssue) { label = 'PERLU SEMAKAN'; message = drawSyncIssue; status = 'error'; }
+      else if (fieldDrafts.size) { label = 'DRAF BELUM DISIMPAN'; message = 'Perubahan sedang menunggu simpanan automatik. Draf dikekalkan jika admin lain mengubah ruangan yang sama.'; }
+      else if (drawHydrated) { label = appRole === 'admin' ? 'TERKINI · ADMIN' : 'TERKINI · LIVE'; message = drawSavedAt ? `Berjaya disimpan pada ${drawSavedAt}.` : 'Semua admin dan LIVE menerima kemas kini secara langsung. GROUP SYNC 1'; status = 'saved'; }
+      document.getElementById('groupSyncStatus').textContent = label; document.getElementById('groupSyncStatus').dataset.status = status;
+      document.getElementById('groupSyncNotice').textContent = message;
+      document.getElementById('groupSyncRetry').hidden = drawSaving || !(drawSyncError || (appRole && !drawOnline()));
+      document.getElementById('groupDiscardDrafts').hidden = appRole !== 'admin' || drawSaving || !(drawSyncIssue || fieldDrafts.size);
+    };
+    const canChangeGroup = (allowDrafts = false) => {
+      if (appRole === 'admin' && drawHydrated && drawOnline() && !drawSyncError && !drawSaving && !drawLocked() && (allowDrafts || !fieldDrafts.size)) return true;
+      showToast(drawLocked() ? 'Tunggu cabutan semasa selesai dahulu.' : fieldDrafts.size ? 'Tunggu simpanan draf atau semak konflik dahulu.' : 'Tunggu sambungan dan pengesahan simpanan server dahulu.', true);
+      return false;
+    };
+    const cacheSharedDraw = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(sharedDraw)); } catch (e) { showToast('Data server diterima tetapi salinan peranti tidak dapat disimpan.', true); } };
+    const acceptGroupSnapshot = raw => {
+      const meta = drawMeta(raw);
+      if (meta.protocol > 2 || (sharedMeta.protocol === 2 && meta.protocol < 2)) throw new Error('OLD_CLIENT_VERSION');
+      if (meta.revision < sharedMeta.revision) return;
+      sharedDraw = readSharedDraw(raw?.state); sharedMeta = meta; sharedEvent = raw?.drawEvent || null;
+      cacheSharedDraw(); state = visibleDrawState(sharedDraw, sharedEvent); applyingRemote = true;
+      try { render({ preserveDrawMessage: true }); } finally { applyingRemote = false; }
+      if (sharedEvent) receiveDrawEvent(sharedEvent);
+      if (el.summaryModal.classList.contains('open')) el.summaryText.textContent = buildSummary();
+      if (document.getElementById('exportTournamentDialog').open) renderTournamentExportPreview();
+      updateGroupSyncUi();
+    };
+    const refreshGroupServer = async () => {
+      if (drawHydrating || !drawOnline()) return;
+      drawHydrating = true;
+      try { const snap = await liveRef.get(); acceptGroupSnapshot(snap.val()); if (drawOnline()) { drawHydrated = true; drawSyncError = ''; maybeFinishDraw(); } }
+      catch (e) { drawHydrated = false; drawSyncError = 'Data server tidak dapat dibaca. Semak Internet, akses Firebase dan versi semua admin sebelum mencuba semula.'; }
+      finally { drawHydrating = false; updateGroupSyncUi(); }
+    };
+    const onGroupSnapshot = snap => { try { acceptGroupSnapshot(snap.val()); } catch (e) { drawHydrated = false; drawSyncError = 'Data atau versi server tidak dapat dibaca dengan selamat. Pastikan semua admin menggunakan GROUP SYNC 1 dan muat semula halaman.'; updateGroupSyncUi(); } };
+    const onGroupConnection = snap => { drawConnected = snap.val() === true; if (!drawOnline()) drawHydrated = false; else refreshGroupServer(); updateGroupSyncUi(); };
+    const onGroupOffset = snap => { serverOffset = Number(snap.val()) || 0; if (sharedEvent?.status === 'rolling') { lastDrawEventId = null; receiveDrawEvent(sharedEvent); } };
+    const onGroupReadError = () => { drawHydrated = false; drawSyncError = 'Penyegerakan tidak dapat diteruskan. Semak kebenaran akses Firebase dan cuba sambung semula.'; updateGroupSyncUi(); };
+    let groupSdkPromise = null;
+    const ensureGroupFirebase = () => {
+      if (!groupSdkPromise) groupSdkPromise = (async () => {
+        const script = file => new Promise((resolve, reject) => { const tag = document.createElement('script'); tag.src = `https://www.gstatic.com/firebasejs/10.12.2/${file}`;
+          const timer = setTimeout(() => { tag.remove(); reject(new Error('SDK_TIMEOUT')); }, 15000);
+          tag.onload = () => { clearTimeout(timer); resolve(); }; tag.onerror = () => { clearTimeout(timer); tag.remove(); reject(new Error('SDK_FAILED')); }; document.head.appendChild(tag); });
+        if (!window.firebase) await script('firebase-app-compat.js');
+        if (typeof firebase.database !== 'function') await script('firebase-database-compat.js');
+        if (!initFirebase()) throw new Error('DATABASE_FAILED');
+      })().catch(e => { groupSdkPromise = null; throw e; });
+      return groupSdkPromise;
+    };
+    const startGroupSync = async () => {
+      if (!appRole) return;
+      try {
+        await ensureGroupFirebase();
+        if (!drawAttached) {
+          drawAttached = true; drawConnectionRef = database.ref('.info/connected'); drawOffsetRef = database.ref('.info/serverTimeOffset');
+          drawOffsetRef.on('value', onGroupOffset, onGroupReadError); liveRef.on('value', onGroupSnapshot, onGroupReadError); drawConnectionRef.on('value', onGroupConnection, onGroupReadError);
+        } else if (drawOnline()) await refreshGroupServer();
+      } catch (e) { drawHydrated = false; drawSyncError = 'Firebase belum tersedia. Semak Internet kemudian tekan Cuba Sambung Semula.'; updateGroupSyncUi(); }
+    };
+    const enterGroupRole = role => {
+      if (appRole) return;
+      appRole = role; gate.classList.add('hidden'); document.body.classList.toggle('live-mode', role === 'live');
+      try { const saved = localStorage.getItem(STORAGE_KEY); if (saved && !localStorage.getItem(STORAGE_KEY + '.beforeGroupSync')) localStorage.setItem(STORAGE_KEY + '.beforeGroupSync', saved); } catch (e) {}
+      if (role === 'live') switchPageLive(); render(); updateGroupSyncUi(); startGroupSync();
+    };
+    const submitGroupChange = (change, completion = () => {}) => {
+      if (change.kind !== 'finish' && !canChangeGroup(change.kind === 'fields')) return false;
+      if (change.kind === 'finish' && (appRole !== 'admin' || !drawHydrated || !drawOnline() || drawSaving)) return false;
+      const preflight = mergeDrawChange({ state: sharedDraw, drawEvent: sharedEvent, _sync: sharedMeta }, change, serverNow());
+      if (preflight.obsolete) return false;
+      if (preflight.conflict) { drawSyncIssue = preflight.conflict; completion(false); state = visibleDrawState(sharedDraw, sharedEvent); render({ preserveDrawMessage: true }); updateGroupSyncUi(); return false; }
+      drawSaving = true; inFlightKind = change.kind; drawSyncIssue = ''; drawSavedAt = ''; updateGroupSyncUi();
+      let conflict = '';
+      Promise.resolve().then(() => liveRef.transaction(raw => {
+        const result = mergeDrawChange(raw, change, serverNow());
+        if (result.obsolete) return;
+        if (result.conflict) { conflict = result.conflict; return; }
+        conflict = '';
+        return { ...raw, state: result.data, drawEvent: result.event, _sync: { protocol: 2, revision: drawMeta(raw).revision + 1 }, updatedAt: firebase.database.ServerValue.TIMESTAMP };
+      }, undefined, false)).then(result => {
+        drawSaving = false; inFlightKind = '';
+        acceptGroupSnapshot(result.snapshot.val());
+        completion(result.committed, false);
+        if (result.committed) { drawSavedAt = new Date().toLocaleTimeString('ms-MY'); drawSyncIssue = ''; }
+        else if (change.kind !== 'finish') drawSyncIssue = conflict || 'Data telah berubah. Perubahan anda belum disimpan. Semak data terkini dahulu.';
+        render({ preserveDrawMessage: true }); updateGroupSyncUi();
+        if (change.kind !== 'finish') maybeFinishDraw();
+        if (!drawSyncIssue && fieldDrafts.size) scheduleFieldSave();
+      }).catch(e => {
+        drawSaving = false; inFlightKind = ''; drawHydrated = false;
+        drawSyncError = 'Simpanan gagal dan belum disahkan oleh server. Semak akses Firebase dan sambung semula sebelum mencuba lagi.';
+        completion(false, true); if (sharedDraw) state = visibleDrawState(sharedDraw, sharedEvent); render({ preserveDrawMessage: true }); updateGroupSyncUi();
+      });
+      return true;
+    };
+    const scheduleFieldSave = () => { clearTimeout(fieldSaveTimer); fieldSaveTimer = setTimeout(flushGroupFields, 400); };
+    const stageGroupField = (path, value) => {
+      if (appRole !== 'admin' || !drawHydrated || !drawOnline() || drawLocked() || drawSyncError) return;
+      const key = syncKey(path), old = fieldDrafts.get(key), expected = old ? old.expected : pathValue(sharedDraw, path);
+      if (expected === undefined) return;
+      fieldDrafts.set(key, { path, expected, value, conflict: old?.conflict || false });
+      drawSavedAt = ''; updateGroupSyncUi(); scheduleFieldSave();
+    };
+    const flushGroupFields = () => {
+      clearTimeout(fieldSaveTimer);
+      if (drawSaving || !drawHydrated || !drawOnline() || drawLocked()) return;
+      const fields = [...fieldDrafts.values()].filter(f => !f.conflict && !equalDraw(f.expected, f.value)).map(cloneDraw);
+      for (const [key, field] of fieldDrafts) if (!field.conflict && equalDraw(field.expected, field.value)) fieldDrafts.delete(key);
+      if (!fields.length) { updateGroupSyncUi(); return; }
+      submitGroupChange({ kind: 'fields', fields }, (committed, failed) => {
+        for (const field of fields) {
+          const draft = fieldDrafts.get(syncKey(field.path)); if (!draft) continue;
+          if (!committed) { draft.conflict = true; continue; }
+          if (equalDraw(draft.value, field.value)) fieldDrafts.delete(syncKey(field.path)); else draft.expected = field.value;
+        }
+      });
+    };
+    const bindGroupFields = () => {
+      const category = getCategory();
+      const bind = (node, path) => { if (!node) return; node.dataset.syncKey = syncKey(path); const draft = fieldDrafts.get(node.dataset.syncKey); if (draft) { node.value = draft.value; node.dataset.draft = 'true'; } };
+      bind(el.appTitleInput, ['appTitle']); bind(el.activeCategoryName, ['categories', category.id, 'name']);
+      document.querySelectorAll('[data-list-label-id]').forEach(n => bind(n, ['listTypes', n.dataset.listLabelId, 'label']));
+      document.querySelectorAll('[data-team-name-index]').forEach(n => { const team = category.teams[Number(n.dataset.teamNameIndex)]; if (team) bind(n, ['categories', category.id, 'teams', team.id, 'name']); });
+      document.querySelectorAll('[data-list-input-id]').forEach(n => bind(n, ['categories', category.id, 'inputs', n.dataset.listInputId]));
+    };
+    const saveSharedState = (options = {}) => {
+      if (!appRole) return;
+      if (!canChangeGroup()) return false;
+      const next = readSharedDraw(state), fields = [];
+      for (const key of ['appTitle', 'activeCategory', 'activeListId', 'assignmentMode', 'drawCount']) if (!equalDraw(sharedDraw[key], next[key])) fields.push({ path: [key], expected: sharedDraw[key], value: next[key] });
+      for (const category of next.categories) { const before = sharedDraw.categories.find(c => c.id === category.id); if (before && before.manualTeamId !== category.manualTeamId) fields.push({ path: ['categories', category.id, 'manualTeamId'], expected: before.manualTeamId, value: category.manualTeamId }); }
+      const patched = cloneDraw(sharedDraw); for (const field of fields) setPathValue(patched, field.path, field.value);
+      if (equalDraw(next, sharedDraw) && !options.resetDraw) return true;
+      return submitGroupChange(equalDraw(patched, next) && !options.resetDraw ? { kind: 'fields', fields } : { kind: 'replace', expected: cloneDraw(sharedDraw), next, resetDraw: !!options.resetDraw, id: makeId('reset-event') });
+    };
+    const revealGroupDraw = event => {
+      clearInterval(liveAnimationTimer); clearTimeout(revealTimer); stopSpinSound();
+      if (sharedDraw) state = cloneDraw(sharedDraw);
+      render({ preserveDrawMessage: true });
+      renderDrawNames((event.winners || []).map(name => ({ name, teamName: event.teamName })), true);
+      el.pickedName.classList.remove('rolling', 'winner'); void el.pickedName.offsetWidth; el.pickedName.classList.add('winner');
+      el.drawEyebrow.textContent = event.doneLabel || event.label || 'Cabutan selesai'; el.destination.textContent = event.destination || '';
+      updateGroupSyncUi(); maybeFinishDraw();
+    };
+    const maybeFinishDraw = () => {
+      if (!sharedEvent || sharedEvent.status !== 'rolling' || serverNow() < Number(sharedEvent.startedAt) + Number(sharedEvent.duration) || finishingEvent === sharedEvent.id || drawSaving || !drawHydrated || !drawOnline() || appRole !== 'admin') return;
+      finishingEvent = sharedEvent.id;
+      submitGroupChange({ kind: 'finish', eventId: sharedEvent.id }, () => { finishingEvent = ''; });
+    };
+    document.getElementById('groupDiscardDrafts').addEventListener('click', () => { if (drawSaving) return; fieldDrafts.clear(); drawSyncIssue = ''; clearTimeout(fieldSaveTimer); if (sharedDraw) { state = visibleDrawState(sharedDraw, sharedEvent); render({ preserveDrawMessage: true }); } updateGroupSyncUi(); });
+    document.getElementById('groupSyncRetry').addEventListener('click', () => {
+      if (drawSaving) return;
+      if (drawAttached) { liveRef.off('value', onGroupSnapshot); drawConnectionRef.off('value', onGroupConnection); drawOffsetRef.off('value', onGroupOffset); drawAttached = false; }
+      drawSyncError = ''; drawHydrated = false; startGroupSync();
+    });
+    document.addEventListener('input', event => { const key = event.target.dataset.syncKey; if (key && !applyingRemote) stageGroupField(JSON.parse(key), event.target.value); });
+    document.addEventListener('change', event => { if (event.target.dataset.syncKey && !applyingRemote) flushGroupFields(); });
+    document.addEventListener('focusout', event => { if (event.target.dataset.syncKey && !applyingRemote) flushGroupFields(); });
+    window.addEventListener('offline', () => { drawHydrated = false; updateGroupSyncUi(); });
+    window.addEventListener('online', () => { if (appRole) startGroupSync(); });
+    window.addEventListener('beforeunload', event => { if (drawSaving || fieldDrafts.size) { event.preventDefault(); event.returnValue = ''; } });
+    // GROUP MULTI-ADMIN SYNC END.
+
     let toastTimer;
     const showToast = (message, isError = false) => {
       clearTimeout(toastTimer);
@@ -1743,6 +1956,10 @@
     };
 
     const render = ({ preserveDrawMessage = false } = {}) => {
+      const focused = document.activeElement, focusKey = focused?.dataset?.syncKey;
+      const selection = focused && typeof focused.selectionStart === 'number' ? [focused.selectionStart, focused.selectionEnd] : null;
+      const scrollX = window.scrollX, scrollY = window.scrollY;
+      const wasApplying = applyingRemote; applyingRemote = true;
       ensureActiveList();
       if (appRole === 'live') { document.body.classList.add('live-mode'); switchPageLive(); }
       const category = getCategory();
@@ -1797,9 +2014,14 @@
       el.drawBtn.disabled = state.drawing;
       el.drawBtn.textContent = `Cabut ${state.drawCount} Nama Sekarang`;
       el.deleteCategoryBtn.disabled = state.categories.length <= 1;
+      bindGroupFields(); updateGroupSyncUi();
+      const target = focusKey ? Array.from(document.querySelectorAll('[data-sync-key]')).find(n=>n.dataset.syncKey===focusKey) : null;
+      if (target && !target.disabled) { target.focus({preventScroll:true}); if(selection)try{target.setSelectionRange(...selection);}catch(e){} }
+      window.scrollTo(scrollX,scrollY); applyingRemote = wasApplying;
     };
 
     const setActiveCategory = (index) => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       const value = Number(index);
       if (!Number.isInteger(value) || !state.categories[value]) return;
@@ -1809,6 +2031,7 @@
     };
 
     const setActiveList = (id) => {
+      if (!canChangeGroup()) return;
       if (state.drawing || !state.listTypes.some(item => item.id === id)) return;
       state.activeListId = id;
       saveState();
@@ -1816,6 +2039,7 @@
     };
 
     const setAssignmentMode = (mode) => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       state.assignmentMode = mode === 'manual' ? 'manual' : 'auto';
       saveState();
@@ -1823,6 +2047,7 @@
     };
 
     const setDrawCount = (count) => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       const value = Number(count);
       state.drawCount = ALLOWED_DRAW_COUNTS.includes(value) ? value : 1;
@@ -1831,6 +2056,7 @@
     };
 
     const setManualTeam = (teamId) => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       const category = getCategory();
       if (!category.teams.some(team => team.id === teamId)) return;
@@ -1847,6 +2073,7 @@
     };
 
     const addCategory = () => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       const category = defaultCategory(state.categories.length, state.listTypes);
       category.name = nextCategoryName();
@@ -1858,6 +2085,7 @@
     };
 
     const deleteCategory = () => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       if (state.categories.length <= 1) {
         showToast('Sekurang-kurangnya satu kategori perlu dikekalkan.', true);
@@ -1873,6 +2101,7 @@
     };
 
     const addTeam = () => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       const category = getCategory();
       const team = defaultTeam(category.teams.length, state.listTypes);
@@ -1883,6 +2112,7 @@
     };
 
     const removeTeam = (index) => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       const category = getCategory();
       if (category.teams.length <= 2) {
@@ -1916,23 +2146,17 @@
       showToast(`${team.name} telah dibuang.`);
     };
 
-    const updateCategoryName = (value) => {
-      const category = getCategory();
-      category.name = String(value).trim() || `Kategori ${state.activeCategory + 1}`;
-      saveState();
-      render({ preserveDrawMessage: true });
+    const updateCategoryName = value => {
+      if (applyingRemote) return;
+      stageGroupField(['categories',getCategory().id,'name'],String(value).trim() || `Kategori ${state.activeCategory+1}`); flushGroupFields();
     };
-
-    const updateTeamName = (index, value) => {
-      const category = getCategory();
-      const team = category.teams[index];
-      if (!team) return;
-      team.name = String(value).trim() || `Team ${teamLetter(index)}`;
-      saveState();
-      render({ preserveDrawMessage: true });
+    const updateTeamName = (index,value) => {
+      if (applyingRemote || !getCategory().teams[index]) return;
+      stageGroupField(['categories',getCategory().id,'teams',getCategory().teams[index].id,'name'],String(value).trim() || `Team ${teamLetter(index)}`); flushGroupFields();
     };
 
     const addListType = () => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       let number = state.listTypes.length + 1;
       const labels = new Set(state.listTypes.map(item => item.label.toLocaleLowerCase('ms')));
@@ -1951,6 +2175,7 @@
     };
 
     const removeListType = (id) => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       if (state.listTypes.length <= 1) {
         showToast('Sekurang-kurangnya satu senarai perlu dikekalkan.', true);
@@ -1981,21 +2206,14 @@
       showToast(`${item.label} telah dibuang.`);
     };
 
-    const updateListLabel = (id, value) => {
-      const item = getListType(id);
-      if (!item) return;
-      const index = state.listTypes.findIndex(current => current.id === id);
-      item.label = String(value).trim() || `Senarai ${index + 1}`;
-      saveState();
-      render({ preserveDrawMessage: true });
+    const updateListLabel = (id,value) => {
+      if (applyingRemote || !getListType(id)) return;
+      stageGroupField(['listTypes',id,'label'],String(value).trim() || 'Senarai'); flushGroupFields();
     };
-
-    const updateListInput = (id, value, counterElement) => {
-      const category = getCategory();
-      if (!(id in category.inputs)) return;
-      category.inputs[id] = value;
-      if (counterElement) counterElement.textContent = normalizeLines(value).length;
-      saveState();
+    const updateListInput = (id,value,counter) => {
+      if (applyingRemote) return;
+      if(counter)counter.textContent=normalizeLines(value).length;
+      stageGroupField(['categories',getCategory().id,'inputs',id],value);
     };
 
     const secureRandomIndex = (length) => {
@@ -2040,96 +2258,16 @@
     };
 
     const drawName = () => {
-      if (appRole === 'live') return;
-      if (document.getElementById('exportTournamentDialog').open) return;
-      if (state.drawing) return;
-      const category = getCategory();
-      const listId = state.activeListId;
-      const names = normalizeLines(category.inputs[listId]);
-      const count = state.drawCount;
-
-      if (!names.length) {
-        showToast(`Tiada nama dalam ${listHeading(listLabel(listId))}.`, true);
-        return;
-      }
-      if (names.length < count) {
-        showToast(`${listHeading(listLabel(listId))} hanya ada ${names.length} nama. Pilih bilangan cabutan yang lebih kecil.`, true);
-        return;
-      }
-      if (category.teams.length < 2) {
-        showToast('Kategori ini memerlukan sekurang-kurangnya 2 pasukan.', true);
-        return;
-      }
-
-      let teamIndex;
-      if (state.assignmentMode === 'manual') {
-        teamIndex = category.teams.findIndex(team => team.id === category.manualTeamId);
-        if (teamIndex < 0) teamIndex = 0;
-      } else {
-        teamIndex = category.nextTeamIndex[listId] % category.teams.length;
-      }
-      const assignedTeam = category.teams[teamIndex];
-      const previousNextTeamIndex = category.nextTeamIndex[listId];
-
-      state.drawing = true;
-      el.drawBtn.disabled = true;
-      el.pickedName.classList.remove('winner');
-      el.pickedName.classList.add('rolling');
-      el.destination.textContent = '';
-      el.drawEyebrow.textContent = `Sedang membuat cabutan ${count} nama...`;
-      startSpinSound();
-      publishDrawEvent({ id: makeId('draw-event'), status:'rolling', startedAt:Date.now(), duration:ROLL_DURATION, listId, count, rollingNames:[...names], categoryName:category.name, teamName:assignedTeam.name, label:`Sedang membuat cabutan ${count} nama...` });
-
-      const rollStart = performance.now();
-      const roll = (now) => {
-        renderDrawNames(pickUniqueRandom(names, count).map(name => ({ name })), false);
-        if (now - rollStart < ROLL_DURATION) {
-          requestAnimationFrame(roll);
-          return;
-        }
-
-        const winners = pickUniqueRandom(names, count);
-        assignedTeam.members[listId].push(...winners);
-        const winnerKeys = new Set(winners.map(name => name.toLocaleLowerCase('ms')));
-        category.inputs[listId] = names
-          .filter(name => !winnerKeys.has(name.toLocaleLowerCase('ms')))
-          .join('\n');
-
-        category.history.push({
-          batchId: makeId('batch'),
-          listId,
-          names: [...winners],
-          teamId: assignedTeam.id,
-          assignmentMode: state.assignmentMode,
-          previousNextTeamIndex
-        });
-
-        if (state.assignmentMode === 'auto') {
-          category.nextTeamIndex[listId] = (teamIndex + 1) % category.teams.length;
-        }
-
-        state.drawing = false;
-        stopSpinSound();
-        saveState();
-        render({ preserveDrawMessage: true });
-        renderDrawNames(winners.map(name => ({ name, teamName: assignedTeam.name })), true);
-        el.pickedName.classList.remove('rolling');
-        void el.pickedName.offsetWidth;
-        el.pickedName.classList.add('winner');
-        el.drawEyebrow.textContent = count === 1
-          ? `${listLabel(listId)} terpilih`
-          : `${count} ${listLabel(listId)} terpilih`;
-        el.destination.textContent = count === 1
-          ? `Masuk ${assignedTeam.name}`
-          : `Semua masuk ${assignedTeam.name}`;
-        el.drawBtn.disabled = false;
-        showToast(`${count} nama dimasukkan ke ${assignedTeam.name}.`);
-        publishDrawEvent({ id: makeId('draw-event'), status:'done', winners:[...winners], teamName:assignedTeam.name, listId, count, label: count===1 ? `${listLabel(listId)} terpilih` : `${count} ${listLabel(listId)} terpilih`, destination: count===1 ? `Masuk ${assignedTeam.name}` : `Semua masuk ${assignedTeam.name}` });
-      };
-      requestAnimationFrame(roll);
+      if (!canChangeGroup() || document.getElementById('exportTournamentDialog').open) return;
+      const category=getCategory(), listId=state.activeListId, names=normalizeLines(category.inputs[listId]), count=state.drawCount;
+      if(names.length<count){showToast(names.length ? `Senarai hanya ada ${names.length} nama. Pilih bilangan cabutan lebih kecil.` : `Tiada nama dalam ${listHeading(listLabel(listId))}.`,true);return;}
+      // Freeze randomness once. Transaction retries never select a different set of winners.
+      const winners=pickUniqueRandom(names,count);
+      submitGroupChange({kind:'draw',expected:cloneDraw(sharedDraw),categoryId:category.id,listId,winners,id:makeId('draw-event'),batchId:makeId('batch')});
     };
 
     const undoLast = () => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       const category = getCategory();
       const last = category.history.pop();
@@ -2154,12 +2292,13 @@
       if (Number.isInteger(last.previousNextTeamIndex)) {
         category.nextTeamIndex[listId] = last.previousNextTeamIndex % category.teams.length;
       }
-      saveState();
+      saveState({resetDraw:true});
       render();
       showToast(`Cabutan ${names.length} nama telah di-undo.`);
     };
 
     const clearCurrentInputLists = () => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       const category = getCategory();
       if (state.listTypes.every(item => !category.inputs[item.id].trim())) {
@@ -2174,6 +2313,7 @@
     };
 
     const resetCurrent = () => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       if (!confirm('Reset kategori ini? Semua nama dalam pasukan akan dipulangkan ke senarai asal.')) return;
       const category = getCategory();
@@ -2190,13 +2330,13 @@
       });
       category.manualTeamId = category.teams[0].id;
       category.history = [];
-      saveState();
-      publishDrawEvent({id:makeId('reset-event'),status:'reset'});
+      saveState({resetDraw:true});
       render();
       showToast('Kategori ini telah direset.');
     };
 
     const resetAll = () => {
+      if (!canChangeGroup()) return;
       if (state.drawing) return;
       if (!confirm('Reset SEMUA kategori, pasukan, senarai nama dan keputusan?')) return;
       const savedTitle = state.appTitle;
@@ -2211,8 +2351,7 @@
         listTypes: savedListTypes,
         categories: [defaultCategory(0, savedListTypes), defaultCategory(1, savedListTypes)]
       };
-      saveState();
-      publishDrawEvent({id:makeId('reset-event'),status:'reset'});
+      saveState({resetDraw:true});
       render();
       showToast('Semua data telah direset.');
     };
@@ -2258,7 +2397,7 @@
     };
 
     const buildTournamentDrawExport = (categoryIndex, tournamentName) => {
-      if (state.drawing) throw new Error('Tunggu cabutan semasa selesai dahulu.');
+      if (state.drawing || drawLocked() || drawSaving || fieldDrafts.size || !drawHydrated || !drawOnline()) throw new Error('Tunggu data dan cabutan disahkan server dahulu.');
       const category = state.categories[categoryIndex];
       if (!category) throw new Error('Pilih kategori yang sah.');
       const remaining = state.listTypes.reduce((sum, list) => sum + normalizeLines(category.inputs[list.id]).length, 0);
@@ -2305,7 +2444,7 @@
     };
 
     const openTournamentExport = () => {
-      if (appRole !== 'admin' || state.drawing) return;
+      if (!canChangeGroup()) return;
       const select = document.getElementById('exportCategorySelect');
       select.replaceChildren();
       state.categories.forEach((category, index) => {
@@ -2342,15 +2481,12 @@
     };
 
     el.appTitleInput.addEventListener('input', event => {
-      state.appTitle = event.target.value;
-      el.appTitleDisplay.textContent = state.appTitle || DEFAULT_TITLE;
-      document.title = state.appTitle || DEFAULT_TITLE;
-      saveState();
+      if (applyingRemote) return;
+      stageGroupField(['appTitle'],event.target.value);
     });
     el.appTitleInput.addEventListener('blur', event => {
-      state.appTitle = event.target.value.trim() || DEFAULT_TITLE;
-      saveState();
-      render({ preserveDrawMessage: true });
+      if (applyingRemote) return;
+      stageGroupField(['appTitle'],event.target.value.trim() || DEFAULT_TITLE); flushGroupFields();
     });
 
     el.listTypeEditor.addEventListener('change', event => {
@@ -2448,6 +2584,8 @@
     loadState();
     render();
     switchPage('setup');
+    updateGroupSyncUi();
+    ensureGroupFirebase().catch(()=>{});
   })();
 </script>
 
