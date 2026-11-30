@@ -901,6 +901,16 @@
       .draw-back-bar .secondary-btn, .setup-next-bar .primary-btn { width: 100%; }
       .setup-next-bar { padding: 12px; }
     }
+    .transfer-dialog { width: min(680px, calc(100% - 32px)); max-height: 90vh; overflow: auto; padding: 22px; border: 1px solid var(--line); border-radius: 18px; color: var(--text); background: #101f33; box-shadow: var(--shadow); }
+    .transfer-dialog::backdrop { background: rgba(0,0,0,.75); }
+    .transfer-dialog h2 { margin: 0 0 12px; font-size: 21px; }
+    .transfer-dialog p { font-size: 13px; line-height: 1.6; color: var(--muted); }
+    .transfer-groups { display: grid; gap: 10px; margin: 14px 0; }
+    .transfer-group { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.03); overflow-wrap: anywhere; }
+    .transfer-group h3 { margin: 0 0 6px; font-size: 14px; color: var(--accent); }
+    .transfer-group ol { margin: 0; padding-left: 22px; line-height: 1.7; font-size: 13px; }
+    .transfer-error { color: var(--warning) !important; }
+    .transfer-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 16px; }
   </style>
 </head>
 <body>
@@ -1066,6 +1076,7 @@
 
       <div class="footer-actions">
         <button class="secondary-btn" id="summaryBtn" type="button">Lihat / Salin Keputusan</button>
+        <button class="primary-btn" id="exportTournamentBtn" type="button">Export ke Tournament</button>
         <button class="secondary-btn" id="undoBtn" type="button">Undo Cabutan Terakhir</button>
         <button class="danger-btn" id="resetCurrentBtn" type="button">Reset Kategori Ini</button>
         <button class="danger-btn" id="resetAllBtn" type="button">Reset Semua</button>
@@ -1093,6 +1104,26 @@
     </div>
   </div>
 
+  <dialog id="exportTournamentDialog" class="transfer-dialog" aria-labelledby="exportTournamentTitle">
+    <h2 id="exportTournamentTitle">Export Hasil Draw ke Tournament</h2>
+    <p>Kotak hasil cabutan menjadi <strong>kumpulan</strong>. Nama yang sudah dicabut di dalamnya menjadi <strong>pasukan</strong>. Semua senarai dalam kategori yang dipilih digabungkan.</p>
+    <div class="field">
+      <label for="exportCategorySelect">Kategori untuk diexport</label>
+      <select id="exportCategorySelect"></select>
+    </div>
+    <div class="field">
+      <label for="exportTournamentName">Nama kejohanan</label>
+      <input id="exportTournamentName" type="text" autocomplete="off" />
+    </div>
+    <p id="exportTournamentMessage" role="status" aria-live="polite"></p>
+    <div id="exportTournamentPreview" class="transfer-groups"></div>
+    <p>Pastikan semua nama dalam kategori ini sudah dicabut. Setiap kumpulan mesti mempunyai sekurang-kurangnya 2 pasukan, dan setiap pasukan hanya boleh berada dalam satu kumpulan.</p>
+    <div class="transfer-actions">
+      <button id="closeExportTournamentBtn" class="secondary-btn" type="button">Batal</button>
+      <button id="downloadTournamentDrawBtn" class="primary-btn" type="button">Muat Turun Hasil Draw</button>
+    </div>
+  </dialog>
+
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script>
@@ -1102,6 +1133,45 @@
     const ROLL_DURATION = 1000;
     const ALLOWED_DRAW_COUNTS = [1, 3, 5];
     const DEFAULT_TITLE = 'MIDNIGHT GARAGE SYSTEM';
+
+    // Shared export/import contract. Only group names and team names are transferred.
+    const TOURNAMENT_DRAW_TYPE = "midnight-garage-group-draw";
+    const TOURNAMENT_DRAW_VERSION = 1;
+    const validateTournamentDraw = data => {
+      if (!data || data.type !== TOURNAMENT_DRAW_TYPE || data.version !== TOURNAMENT_DRAW_VERSION) {
+        throw new Error("Fail ini bukan hasil Export ke Tournament yang disokong.");
+      }
+      const readName = (value, label) => {
+        if (typeof value !== "string" || !value.trim() || /[\r\n\u0000]/.test(value)) {
+          throw new Error(`${label} mesti nama yang sah pada satu baris.`);
+        }
+        return value.trim();
+      };
+      const nameKey = value => value.normalize("NFC").toLocaleLowerCase("ms");
+      const tournamentName = readName(data.tournamentName, "Nama kejohanan");
+      if (!Array.isArray(data.groups) || !data.groups.length || data.groups.length > 16) {
+        throw new Error("Fail mesti mengandungi 1 hingga 16 kumpulan.");
+      }
+      const groupNames = new Set(), teamNames = new Map();
+      const groups = data.groups.map((group, index) => {
+        const name = readName(group?.name, `Nama kumpulan ${index + 1}`);
+        const groupKey = nameKey(name);
+        if (groupNames.has(groupKey)) throw new Error(`Nama kumpulan berulang: ${name}.`);
+        groupNames.add(groupKey);
+        if (!Array.isArray(group.teams) || group.teams.length < 2) {
+          throw new Error(`${name} memerlukan sekurang-kurangnya 2 pasukan.`);
+        }
+        const teams = group.teams.map((value, teamIndex) => {
+          const team = readName(value, `Nama pasukan ${teamIndex + 1} dalam ${name}`);
+          const key = nameKey(team);
+          if (teamNames.has(key)) throw new Error(`Pasukan "${team}" berulang (${teamNames.get(key)} dan ${name}). Semak hasil draw dahulu.`);
+          teamNames.set(key, name);
+          return team;
+        });
+        return { name, teams };
+      });
+      return { tournamentName, groups };
+    };
 
     const makeId = (prefix = 'id') => {
       if (window.crypto && typeof window.crypto.randomUUID === 'function') {
@@ -1721,6 +1791,7 @@
       }
 
       el.undoBtn.disabled = category.history.length === 0;
+      document.getElementById('exportTournamentBtn').disabled = state.drawing;
       el.drawBtn.disabled = state.drawing;
       el.drawBtn.textContent = `Cabut ${state.drawCount} Nama Sekarang`;
       el.deleteCategoryBtn.disabled = state.categories.length <= 1;
@@ -1968,6 +2039,7 @@
 
     const drawName = () => {
       if (appRole === 'live') return;
+      if (document.getElementById('exportTournamentDialog').open) return;
       if (state.drawing) return;
       const category = getCategory();
       const listId = state.activeListId;
@@ -2183,6 +2255,85 @@
       }
     };
 
+    const buildTournamentDrawExport = (categoryIndex, tournamentName) => {
+      if (state.drawing) throw new Error('Tunggu cabutan semasa selesai dahulu.');
+      const category = state.categories[categoryIndex];
+      if (!category) throw new Error('Pilih kategori yang sah.');
+      const remaining = state.listTypes.reduce((sum, list) => sum + normalizeLines(category.inputs[list.id]).length, 0);
+      if (remaining) throw new Error(`Masih ada ${remaining} nama belum dicabut dalam kategori ini. Selesaikan cabutan dahulu.`);
+      const groups = category.teams.map(team => ({
+        name: team.name,
+        teams: state.listTypes.flatMap(list => team.members[list.id] || [])
+      }));
+      const validated = validateTournamentDraw({
+        type: TOURNAMENT_DRAW_TYPE, version: TOURNAMENT_DRAW_VERSION, tournamentName, groups
+      });
+      return {
+        type: TOURNAMENT_DRAW_TYPE, version: TOURNAMENT_DRAW_VERSION,
+        exportedAt: new Date().toISOString(), ...validated
+      };
+    };
+
+    const renderTournamentExportPreview = () => {
+      const preview = document.getElementById('exportTournamentPreview');
+      const message = document.getElementById('exportTournamentMessage');
+      const download = document.getElementById('downloadTournamentDrawBtn');
+      preview.replaceChildren();
+      download.disabled = true;
+      const categoryIndex = Number(document.getElementById('exportCategorySelect').value);
+      const category = state.categories[categoryIndex];
+      if (category) category.teams.forEach(team => {
+        const card = document.createElement('section'); card.className = 'transfer-group';
+        const names = state.listTypes.flatMap(list => team.members[list.id] || []);
+        const title = document.createElement('h3'); title.textContent = `${team.name} (${names.length} pasukan)`;
+        const list = document.createElement('ol');
+        names.forEach(name => { const item = document.createElement('li'); item.textContent = name; list.appendChild(item); });
+        card.append(title, list); preview.appendChild(card);
+      });
+      try {
+        const payload = buildTournamentDrawExport(categoryIndex, document.getElementById('exportTournamentName').value);
+        const count = payload.groups.reduce((sum, group) => sum + group.teams.length, 0);
+        message.textContent = `${payload.groups.length} kumpulan · ${count} pasukan. Semak nama dan pembahagian sebelum muat turun.`;
+        message.className = '';
+        download.disabled = false;
+      } catch (error) {
+        message.textContent = error.message;
+        message.className = 'transfer-error';
+      }
+    };
+
+    const openTournamentExport = () => {
+      if (appRole !== 'admin' || state.drawing) return;
+      const select = document.getElementById('exportCategorySelect');
+      select.replaceChildren();
+      state.categories.forEach((category, index) => {
+        const option = document.createElement('option'); option.value = String(index); option.textContent = category.name;
+        select.appendChild(option);
+      });
+      select.value = String(state.activeCategory);
+      document.getElementById('exportTournamentName').value = getCategory().name;
+      renderTournamentExportPreview();
+      document.getElementById('exportTournamentDialog').showModal();
+    };
+
+    const downloadTournamentDraw = () => {
+      if (appRole !== 'admin' || !document.getElementById('exportTournamentDialog').open) return;
+      try {
+        const payload = buildTournamentDrawExport(Number(document.getElementById('exportCategorySelect').value), document.getElementById('exportTournamentName').value);
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Hasil_Draw_${Date.now()}.json`;
+        document.body.appendChild(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('Fail hasil draw disediakan. Import fail ini dalam sistem Tournament.');
+      } catch (error) {
+        renderTournamentExportPreview();
+        showToast(error.message, true);
+      }
+    };
+
     const categoryTabClick = (event) => {
       const button = event.target.closest('[data-category-index]');
       if (button) setActiveCategory(button.dataset.categoryIndex);
@@ -2264,6 +2415,15 @@
     document.getElementById('summaryBtn').addEventListener('click', openSummary);
     document.getElementById('closeSummaryBtn').addEventListener('click', closeSummary);
     document.getElementById('copySummaryBtn').addEventListener('click', copySummary);
+    document.getElementById('exportTournamentBtn').addEventListener('click', openTournamentExport);
+    document.getElementById('closeExportTournamentBtn').addEventListener('click', () => document.getElementById('exportTournamentDialog').close());
+    document.getElementById('exportCategorySelect').addEventListener('change', event => {
+      const category = state.categories[Number(event.target.value)];
+      document.getElementById('exportTournamentName').value = category?.name || '';
+      renderTournamentExportPreview();
+    });
+    document.getElementById('exportTournamentName').addEventListener('input', renderTournamentExportPreview);
+    document.getElementById('downloadTournamentDrawBtn').addEventListener('click', downloadTournamentDraw);
 
     el.summaryModal.addEventListener('click', event => {
       if (event.target === el.summaryModal) closeSummary();
