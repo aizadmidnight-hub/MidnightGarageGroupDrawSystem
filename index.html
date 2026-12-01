@@ -917,6 +917,11 @@
     .group-sync-panel button { margin:8px 6px 0 0;padding:8px 12px; } #groupSyncStatus[data-status="waiting"] { color:#ffe0a0;border-color:rgba(255,189,74,.4); }
     #groupSyncStatus[data-status="error"] { color:#ffd0d6;border-color:rgba(255,101,119,.5); } [data-draft="true"] { border-color:var(--warning) !important; }
     body.live-mode #groupDiscardDrafts { display:none !important; }
+
+    /* Keep native dropdown text readable on desktop and mobile browsers. */
+    select { color-scheme: dark; color: #f6f8fb; background-color: #142438; }
+    select option, select optgroup { color: #f6f8fb; background-color: #12233a; }
+    select option:disabled { color: #9fb0c3; }
   </style>
 </head>
 <body>
@@ -959,7 +964,7 @@
       <button id="groupDiscardDrafts" class="secondary-btn" type="button" hidden>Guna Data Terkini</button>
       <details><summary>Info Penyegerakan Admin</summary>
         <p>Semua admin dan LIVE menerima tetapan, senarai nama, pasukan, keputusan cabutan, Undo dan Reset secara langsung apabila bersambung. Perubahan teks disimpan automatik selepas selesai menaip. Tunggu Berjaya disimpan sebelum mencabut atau menutup halaman.</p>
-        <p>Setiap cabutan disahkan server sebelum animasi bermula. Sepanjang cabutan, cabutan lain dikunci. Keputusan tetap disimpan jika peranti pencabut terputus selepas pengesahan. Jika ruangan sama diubah admin lain, draf dikekalkan untuk semakan. Guna Data Terkini membuang draf peranti ini sahaja. Semua admin perlu menggunakan GROUP SYNC 1 yang sama.</p>
+        <p>Setiap cabutan disahkan server sebelum animasi bermula. Sepanjang cabutan, cabutan lain dikunci. Keputusan tetap disimpan jika peranti pencabut terputus selepas pengesahan. Jika ruangan sama diubah admin lain, draf dikekalkan untuk semakan. Guna Data Terkini membuang draf peranti ini sahaja. Semua admin perlu menggunakan GROUP SYNC 1.1 yang sama.</p>
       </details>
     </aside>
     <div id="setupPage" class="page-view active">
@@ -1670,7 +1675,7 @@
       else if (drawLocked()) { label = 'CABUTAN SEDANG BERJALAN'; message = 'Semua admin dan LIVE menerima cabutan yang sama. Cabutan lain dikunci sehingga keputusan disahkan.'; }
       else if (drawSyncIssue) { label = 'PERLU SEMAKAN'; message = drawSyncIssue; status = 'error'; }
       else if (fieldDrafts.size) { label = 'DRAF BELUM DISIMPAN'; message = 'Perubahan sedang menunggu simpanan automatik. Draf dikekalkan jika admin lain mengubah ruangan yang sama.'; }
-      else if (drawHydrated) { label = appRole === 'admin' ? 'TERKINI · ADMIN' : 'TERKINI · LIVE'; message = drawSavedAt ? `Berjaya disimpan pada ${drawSavedAt}.` : 'Semua admin dan LIVE menerima kemas kini secara langsung. GROUP SYNC 1'; status = 'saved'; }
+      else if (drawHydrated) { label = appRole === 'admin' ? 'TERKINI · ADMIN' : 'TERKINI · LIVE'; message = drawSavedAt ? `Berjaya disimpan pada ${drawSavedAt}.` : 'Semua admin dan LIVE menerima kemas kini secara langsung. GROUP SYNC 1.1'; status = 'saved'; }
       document.getElementById('groupSyncStatus').textContent = label; document.getElementById('groupSyncStatus').dataset.status = status;
       document.getElementById('groupSyncNotice').textContent = message;
       document.getElementById('groupSyncRetry').hidden = drawSaving || !(drawSyncError || (appRole && !drawOnline()));
@@ -1701,7 +1706,7 @@
       catch (e) { drawHydrated = false; drawSyncError = 'Data server tidak dapat dibaca. Semak Internet, akses Firebase dan versi semua admin sebelum mencuba semula.'; }
       finally { drawHydrating = false; updateGroupSyncUi(); }
     };
-    const onGroupSnapshot = snap => { try { acceptGroupSnapshot(snap.val()); } catch (e) { drawHydrated = false; drawSyncError = 'Data atau versi server tidak dapat dibaca dengan selamat. Pastikan semua admin menggunakan GROUP SYNC 1 dan muat semula halaman.'; updateGroupSyncUi(); } };
+    const onGroupSnapshot = snap => { try { acceptGroupSnapshot(snap.val()); } catch (e) { drawHydrated = false; drawSyncError = 'Data atau versi server tidak dapat dibaca dengan selamat. Pastikan semua admin menggunakan GROUP SYNC 1.1 dan muat semula halaman.'; updateGroupSyncUi(); } };
     const onGroupConnection = snap => { drawConnected = snap.val() === true; if (!drawOnline()) drawHydrated = false; else refreshGroupServer(); updateGroupSyncUi(); };
     const onGroupOffset = snap => { serverOffset = Number(snap.val()) || 0; if (sharedEvent?.status === 'rolling') { lastDrawEventId = null; receiveDrawEvent(sharedEvent); } };
     const onGroupReadError = () => { drawHydrated = false; drawSyncError = 'Penyegerakan tidak dapat diteruskan. Semak kebenaran akses Firebase dan cuba sambung semula.'; updateGroupSyncUi(); };
