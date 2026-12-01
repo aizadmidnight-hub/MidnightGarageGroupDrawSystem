@@ -922,6 +922,13 @@
     select { color-scheme: dark; color: #f6f8fb; background-color: #142438; }
     select option, select optgroup { color: #f6f8fb; background-color: #12233a; }
     select option:disabled { color: #9fb0c3; }
+    #drawPDFDialog { width:min(760px,calc(100vw - 24px)); max-height:90dvh; overflow:auto; }
+    #drawPDFDialog p { line-height:1.6; overflow-wrap:anywhere; }
+    #drawPDFDialog .transfer-actions { flex-wrap:wrap; }
+    #drawPDFDialog a { display:inline-flex; align-items:center; justify-content:center; text-decoration:none; }
+    #drawPDFImage { display:block; width:100%; height:auto; background:#fff; border:1px solid var(--line); border-radius:8px; }
+    #drawPDFResult[hidden] { display:none !important; }
+    body.live-mode #drawPDFBtn { display:none !important; }
   </style>
 </head>
 <body>
@@ -964,7 +971,7 @@
       <button id="groupDiscardDrafts" class="secondary-btn" type="button" hidden>Guna Data Terkini</button>
       <details><summary>Info Penyegerakan Admin</summary>
         <p>Semua admin dan LIVE menerima tetapan, senarai nama, pasukan, keputusan cabutan, Undo dan Reset secara langsung apabila bersambung. Perubahan teks disimpan automatik selepas selesai menaip. Tunggu Berjaya disimpan sebelum mencabut atau menutup halaman.</p>
-        <p>Setiap cabutan disahkan server sebelum animasi bermula. Sepanjang cabutan, cabutan lain dikunci. Keputusan tetap disimpan jika peranti pencabut terputus selepas pengesahan. Jika ruangan sama diubah admin lain, draf dikekalkan untuk semakan. Guna Data Terkini membuang draf peranti ini sahaja. Semua admin perlu menggunakan GROUP SYNC 1.1 yang sama.</p>
+        <p>Setiap cabutan disahkan server sebelum animasi bermula. Sepanjang cabutan, cabutan lain dikunci. Keputusan tetap disimpan jika peranti pencabut terputus selepas pengesahan. Jika ruangan sama diubah admin lain, draf dikekalkan untuk semakan. Guna Data Terkini membuang draf peranti ini sahaja. Semua admin perlu menggunakan GROUP SYNC 1.2 yang sama.</p>
       </details>
     </aside>
     <div id="setupPage" class="page-view active">
@@ -1096,6 +1103,7 @@
 
       <div class="footer-actions">
         <button class="secondary-btn" id="summaryBtn" type="button">Lihat / Salin Keputusan</button>
+        <button class="secondary-btn" id="drawPDFBtn" type="button">Muat Turun PDF</button>
         <button class="primary-btn" id="exportTournamentBtn" type="button">Export ke Tournament</button>
         <button class="secondary-btn" id="undoBtn" type="button">Undo Cabutan Terakhir</button>
         <button class="danger-btn" id="resetCurrentBtn" type="button">Reset Kategori Ini</button>
@@ -1144,6 +1152,18 @@
     </div>
   </dialog>
 
+  <dialog id="drawPDFDialog" class="transfer-dialog" aria-labelledby="drawPDFTitle">
+    <h2 id="drawPDFTitle">PDF Hasil Pembahagian</h2>
+    <div class="field"><label for="drawPDFCategory">Kategori</label><select id="drawPDFCategory"></select></div>
+    <p id="drawPDFMessage" role="status" aria-live="polite"></p>
+    <div id="drawPDFResult" hidden>
+      <p id="drawPDFCounter"></p>
+      <img id="drawPDFImage" alt="Pratonton halaman PDF hasil pembahagian">
+      <div class="transfer-actions"><button id="drawPDFPrev" class="secondary-btn" type="button">Sebelumnya</button><button id="drawPDFNext" class="secondary-btn" type="button">Seterusnya</button></div>
+      <div class="transfer-actions"><a id="drawPDFSave" class="primary-btn">Simpan PDF</a><a id="drawPDFOpen" class="secondary-btn" target="_blank" rel="noopener">Buka PDF</a></div>
+    </div>
+    <div class="transfer-actions"><button id="drawPDFClose" class="secondary-btn" type="button">Tutup</button><button id="drawPDFGenerate" class="primary-btn" type="button">Jana PDF</button></div>
+  </dialog>
   <script>
   (() => {
     const STORAGE_KEY = 'midnightGarageFlexibleListsV1';
@@ -1675,11 +1695,12 @@
       else if (drawLocked()) { label = 'CABUTAN SEDANG BERJALAN'; message = 'Semua admin dan LIVE menerima cabutan yang sama. Cabutan lain dikunci sehingga keputusan disahkan.'; }
       else if (drawSyncIssue) { label = 'PERLU SEMAKAN'; message = drawSyncIssue; status = 'error'; }
       else if (fieldDrafts.size) { label = 'DRAF BELUM DISIMPAN'; message = 'Perubahan sedang menunggu simpanan automatik. Draf dikekalkan jika admin lain mengubah ruangan yang sama.'; }
-      else if (drawHydrated) { label = appRole === 'admin' ? 'TERKINI · ADMIN' : 'TERKINI · LIVE'; message = drawSavedAt ? `Berjaya disimpan pada ${drawSavedAt}.` : 'Semua admin dan LIVE menerima kemas kini secara langsung. GROUP SYNC 1.1'; status = 'saved'; }
+      else if (drawHydrated) { label = appRole === 'admin' ? 'TERKINI · ADMIN' : 'TERKINI · LIVE'; message = drawSavedAt ? `Berjaya disimpan pada ${drawSavedAt}.` : 'Semua admin dan LIVE menerima kemas kini secara langsung. GROUP SYNC 1.2'; status = 'saved'; }
       document.getElementById('groupSyncStatus').textContent = label; document.getElementById('groupSyncStatus').dataset.status = status;
       document.getElementById('groupSyncNotice').textContent = message;
       document.getElementById('groupSyncRetry').hidden = drawSaving || !(drawSyncError || (appRole && !drawOnline()));
       document.getElementById('groupDiscardDrafts').hidden = appRole !== 'admin' || drawSaving || !(drawSyncIssue || fieldDrafts.size);
+      refreshDrawPDF();
     };
     const canChangeGroup = (allowDrafts = false) => {
       if (appRole === 'admin' && drawHydrated && drawOnline() && !drawSyncError && !drawSaving && !drawLocked() && (allowDrafts || !fieldDrafts.size)) return true;
@@ -1706,7 +1727,7 @@
       catch (e) { drawHydrated = false; drawSyncError = 'Data server tidak dapat dibaca. Semak Internet, akses Firebase dan versi semua admin sebelum mencuba semula.'; }
       finally { drawHydrating = false; updateGroupSyncUi(); }
     };
-    const onGroupSnapshot = snap => { try { acceptGroupSnapshot(snap.val()); } catch (e) { drawHydrated = false; drawSyncError = 'Data atau versi server tidak dapat dibaca dengan selamat. Pastikan semua admin menggunakan GROUP SYNC 1.1 dan muat semula halaman.'; updateGroupSyncUi(); } };
+    const onGroupSnapshot = snap => { try { acceptGroupSnapshot(snap.val()); } catch (e) { drawHydrated = false; drawSyncError = 'Data atau versi server tidak dapat dibaca dengan selamat. Pastikan semua admin menggunakan GROUP SYNC 1.2 dan muat semula halaman.'; updateGroupSyncUi(); } };
     const onGroupConnection = snap => { drawConnected = snap.val() === true; if (!drawOnline()) drawHydrated = false; else refreshGroupServer(); updateGroupSyncUi(); };
     const onGroupOffset = snap => { serverOffset = Number(snap.val()) || 0; if (sharedEvent?.status === 'rolling') { lastDrawEventId = null; receiveDrawEvent(sharedEvent); } };
     const onGroupReadError = () => { drawHydrated = false; drawSyncError = 'Penyegerakan tidak dapat diteruskan. Semak kebenaran akses Firebase dan cuba sambung semula.'; updateGroupSyncUi(); };
@@ -2263,7 +2284,7 @@
     };
 
     const drawName = () => {
-      if (!canChangeGroup() || document.getElementById('exportTournamentDialog').open) return;
+      if (!canChangeGroup() || document.getElementById('exportTournamentDialog').open || document.getElementById('drawPDFDialog').open) return;
       const category=getCategory(), listId=state.activeListId, names=normalizeLines(category.inputs[listId]), count=state.drawCount;
       if(names.length<count){showToast(names.length ? `Senarai hanya ada ${names.length} nama. Pilih bilangan cabutan lebih kecil.` : `Tiada nama dalam ${listHeading(listLabel(listId))}.`,true);return;}
       // Freeze randomness once. Transaction retries never select a different set of winners.
@@ -2479,6 +2500,197 @@
         showToast(error.message, true);
       }
     };
+
+    // Read-only PDF export from one confirmed server snapshot. No database writes.
+    const DRAW_PDF_W = 1698, DRAW_PDF_H = 2400, DRAW_PDF_PAD = 96;
+    const DRAW_PDF_FONT = 'Arial, "DejaVu Sans", sans-serif';
+    let drawPDFBusy = false, drawPDFURL = null, drawPDFSignature = null, drawPDFPages = [], drawPDFIndex = 0;
+    const pdfNode = id => document.getElementById(id);
+    const drawPDFReady = () => appRole === 'admin' && !!sharedDraw && drawHydrated && drawOnline() && !drawSyncError && !drawSaving && !drawLocked() && !fieldDrafts.size;
+    const drawPDFStamp = () => stableDraw({data: sharedDraw, meta: sharedMeta, event: sharedEvent});
+    const clearDrawPDF = () => {
+      if (drawPDFURL) URL.revokeObjectURL(drawPDFURL);
+      drawPDFURL = null; drawPDFSignature = null; drawPDFPages = []; drawPDFIndex = 0;
+      pdfNode('drawPDFResult').hidden = true;
+      pdfNode('drawPDFImage').removeAttribute?.('src');
+      pdfNode('drawPDFSave').removeAttribute?.('href');
+      pdfNode('drawPDFOpen').removeAttribute?.('href');
+    };
+    const selectDrawPDFCategories = (snapshot, selection) => {
+      const categories = selection === 'all' ? snapshot.categories.filter(c => c.teams.some(t => snapshot.listTypes.some(l => t.members[l.id]?.length)) || snapshot.listTypes.some(l => normalizeLines(c.inputs[l.id]).length)) : snapshot.categories.filter(c => c.id === selection);
+      if (!categories.length) throw new Error('Belum ada keputusan cabutan untuk dieksport.');
+      for (const c of categories) {
+        const remaining = snapshot.listTypes.reduce((n,l) => n + normalizeLines(c.inputs[l.id]).length, 0);
+        if (remaining) throw new Error(`${c.name}: masih ada ${remaining} nama belum dicabut. Selesaikan kategori ini dahulu.`);
+        if (!c.teams.some(t => snapshot.listTypes.some(l => t.members[l.id]?.length))) throw new Error(`${c.name}: belum ada ahli dalam pasukan.`);
+      }
+      return categories;
+    };
+    const refreshDrawPDF = () => {
+      pdfNode('drawPDFBtn').disabled = drawPDFBusy || !drawPDFReady();
+      if (drawPDFSignature && (!drawPDFReady() || drawPDFSignature !== drawPDFStamp())) clearDrawPDF();
+      if (!pdfNode('drawPDFDialog').open) return;
+      let message = '', valid = false;
+      try {
+        if (!drawPDFReady()) throw new Error('Tunggu sambungan, simpanan dan cabutan disahkan server dahulu.');
+        const categories = selectDrawPDFCategories(sharedDraw, pdfNode('drawPDFCategory').value);
+        const teams = categories.reduce((sum,c) => sum + c.teams.length, 0), members = categories.reduce((sum,c) => sum + c.teams.reduce((n,t) => n + sharedDraw.listTypes.reduce((x,l) => x + (t.members[l.id]?.length || 0),0),0),0);
+        message = `${categories.length} kategori · ${teams} pasukan/kumpulan · ${members} ahli. PDF mengekalkan semua senarai dan peranan. Halaman tambahan dijana jika perlu.`; valid = true;
+      } catch (error) { message = error.message; }
+      pdfNode('drawPDFMessage').textContent = message;
+      pdfNode('drawPDFGenerate').disabled = drawPDFBusy || !valid;
+      pdfNode('drawPDFCategory').disabled = drawPDFBusy;
+    };
+    const openDrawPDF = () => {
+      if (!drawPDFReady()) return showToast('Tunggu data dan cabutan disahkan server dahulu.', true);
+      clearDrawPDF(); const select = pdfNode('drawPDFCategory'); select.replaceChildren();
+      const all = document.createElement('option'); all.value = 'all'; all.textContent = 'Semua kategori'; select.appendChild(all);
+      sharedDraw.categories.forEach(c => { const option = document.createElement('option'); option.value = c.id; option.textContent = c.name; select.appendChild(option); });
+      select.value = sharedDraw.categories[sharedDraw.activeCategory].id;
+      pdfNode('drawPDFDialog').showModal(); refreshDrawPDF();
+    };
+    const wrapDrawPDF = (ctx, value, width, size, weight = 500) => {
+      ctx.font = `${weight} ${size}px ${DRAW_PDF_FONT}`;
+      const lines = []; let line = '';
+      for (const word of String(value ?? '').split(/\s+/).filter(Boolean)) {
+        if (ctx.measureText(word).width > width) {
+          if (line) { lines.push(line); line = ''; }
+          for (const char of word) { if (line && ctx.measureText(line + char).width > width) { lines.push(line); line = ''; } line += char; }
+        } else if (line && ctx.measureText(line + ' ' + word).width > width) { lines.push(line); line = word; }
+        else line += (line ? ' ' : '') + word;
+      }
+      if (line) lines.push(line);
+      return lines.length ? lines : [''];
+    };
+    const planDrawPDF = (snapshot, selection, ctx) => {
+      const categories = selectDrawPDFCategories(snapshot, selection), pad = DRAW_PDF_PAD, width = DRAW_PDF_W-pad*2, gap = 30, cardWidth = (width-gap)/2;
+      const title = wrapDrawPDF(ctx, snapshot.appTitle, width-165,44,800), banner = 100+title.length*52;
+      if (title.length > 5) throw new Error('Tajuk terlalu panjang untuk PDF. Pendekkan tajuk dan cuba semula.');
+      const plan = {title,banner,pages:[],generatedAt:new Date().toLocaleString('ms-MY'),members:0};
+      for (const category of categories) {
+        const categoryLines = wrapDrawPDF(ctx,category.name,width,36,800), top = banner+categoryLines.length*44+112, bottom=DRAW_PDF_H-112, capacity=bottom-top;
+        if (capacity < 1000) throw new Error('Nama kategori terlalu panjang untuk PDF. Pendekkan nama kategori dan cuba semula.');
+        const cards=[];
+        for (const team of category.teams) {
+          const headings=wrapDrawPDF(ctx,team.name,cardWidth-48,32,800), base=36+headings.length*40+30;
+          if (base > capacity-200) throw new Error('Nama pasukan terlalu panjang untuk PDF. Pendekkan nama pasukan dan cuba semula.');
+          const count=snapshot.listTypes.reduce((n,l)=>n+(team.members[l.id]?.length||0),0);let card, role=null;
+          const start=()=>{card={team:team.name,headings,count,continued:cards.some(c=>c.teamId===team.id),teamId:team.id,items:[],height:base+18,base};cards.push(card);};
+          const ensureRole=(label,continued=false)=>{if(card.height+40>capacity)start();card.items.push({kind:'role',label:label+(continued?' (sambungan)':''),height:40});card.height+=40;};
+          start();
+          for(const list of snapshot.listTypes){
+            const names=team.members[list.id]||[];role=list.label;
+            if(card.height+88>capacity)start();ensureRole(role);
+            if(!names.length){card.items.push({kind:'empty',lines:['Tiada ahli'],height:42});card.height+=42;continue;}
+            names.forEach((name,index)=>{
+              const lines=wrapDrawPDF(ctx,name,cardWidth-112,30,500);let offset=0;
+              while(offset<lines.length){
+                // A long name may continue across cards; no line is clipped or omitted.
+                if(card.height+48>capacity){start();ensureRole(role,true);}
+                const take=Math.min(lines.length-offset,Math.max(1,Math.floor((capacity-card.height-10)/40))), piece=lines.slice(offset,offset+take);
+                const height=piece.length*40+8;
+                card.items.push({kind:'member',listId:list.id,number:index+1,continued:offset>0,lines:piece,height});card.height+=height;offset+=take;
+              }
+              plan.members++;
+            });
+          }
+        }
+        let page=null,used=[0,0];
+        cards.forEach(card=>{
+          if(!page || ![0,1].some(c=>used[c]+card.height<=capacity)){page={category:category.name,categoryLines,top,bottom,cards:[],memberCount:category.teams.reduce((n,t)=>n+snapshot.listTypes.reduce((x,l)=>x+(t.members[l.id]?.length||0),0),0),teamCount:category.teams.length};plan.pages.push(page);used=[0,0];}
+          const col=[0,1].filter(c=>used[c]+card.height<=capacity).sort((a,b)=>used[a]-used[b])[0];
+          if(col===undefined)throw new Error('Ralat susun atur PDF.');
+          page.cards.push({...card,x:pad+col*(cardWidth+gap),y:top+used[col],width:cardWidth});used[col]+=card.height+24;
+        });
+      }
+      if(!plan.pages.length || plan.pages.length>200)throw new Error('PDF melebihi had 200 muka surat. Pilih satu kategori pada satu masa.');
+      return plan;
+    };
+    const renderDrawPDFPage = (snapshot,plan,pageIndex,logo,canvas) => {
+      canvas.width=DRAW_PDF_W;canvas.height=DRAW_PDF_H;const ctx=canvas.getContext('2d'),page=plan.pages[pageIndex],pad=DRAW_PDF_PAD;
+      const text=(value,x,y,size=30,weight=500,color='#14283f')=>{ctx.font=`${weight} ${size}px ${DRAW_PDF_FONT}`;ctx.fillStyle=color;ctx.fillText(value,x,y);};
+      ctx.fillStyle='#f2f5f9';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#0e2036';ctx.fillRect(0,0,canvas.width,plan.banner);
+      ctx.fillStyle='#42d392';ctx.fillRect(0,plan.banner-8,canvas.width,8);
+      if(logo){const scale=Math.min(118/logo.width,112/logo.height);ctx.drawImage(logo,pad+(118-logo.width*scale)/2,48,logo.width*scale,logo.height*scale);}
+      text('HASIL PEMBAHAGIAN PASUKAN',pad+165,52,20,700,'#77e6b7');
+      plan.title.forEach((line,i)=>text(line,pad+165,108+i*52,44,800,'#ffffff'));
+      page.categoryLines.forEach((line,i)=>text(line,pad,plan.banner+64+i*44,36,800));
+      text(`${page.teamCount} pasukan/kumpulan  ·  ${page.memberCount} ahli`,pad,page.top-30,24,500,'#496078');
+      for(const card of page.cards){
+        ctx.fillStyle='#ffffff';ctx.fillRect(card.x,card.y,card.width,card.height);
+        ctx.strokeStyle='#d7e0e9';ctx.lineWidth=2;ctx.strokeRect(card.x,card.y,card.width,card.height);
+        ctx.fillStyle='#e4f1ec';ctx.fillRect(card.x+1,card.y+1,card.width-2,card.base-1);
+        card.headings.forEach((line,i)=>text(line,card.x+24,card.y+40+i*40,32,800));
+        text(`${card.count} ahli${card.continued?' · sambungan':''}`,card.x+24,card.y+card.base-14,22,500,'#48645d');
+        let y=card.y+card.base+18;
+        for(const item of card.items){
+          if(item.kind==='role')text(item.label,card.x+24,y+27,24,800,'#137152');
+          else if(item.kind==='empty')text(item.lines[0],card.x+58,y+29,27,400,'#748395');
+          else {text(item.continued?'…':`${item.number}.`,card.x+24,y+30,24,500,'#7b8998');item.lines.forEach((line,i)=>text(line,card.x+78,y+30+i*40,30,500));}
+          y+=item.height;
+        }
+      }
+      ctx.strokeStyle='#cbd7e3';ctx.beginPath();ctx.moveTo(pad,DRAW_PDF_H-82);ctx.lineTo(DRAW_PDF_W-pad,DRAW_PDF_H-82);ctx.stroke();
+      text(`MIDNIGHT GARAGE  ·  ${plan.generatedAt}`,pad,DRAW_PDF_H-46,20,500,'#5d6d80');
+      ctx.textAlign='right';text(`${pageIndex+1} / ${plan.pages.length}`,DRAW_PDF_W-pad,DRAW_PDF_H-46,22,700,'#5d6d80');ctx.textAlign='left';
+    };
+    const buildDrawPDFBinary = (pages, title) => {
+      if (!pages.length) throw new Error("PDF_EMPTY");
+      const encoder = new TextEncoder(), bytes = text => encoder.encode(text), chunks = [], offsets = [0]; let size = 0;
+      const push = chunk => { const data = typeof chunk === "string" ? bytes(chunk) : chunk; chunks.push(data); size += data.length; };
+      const object = (id, pieces) => { offsets[id] = size; push(`${id} 0 obj\n`); pieces.forEach(push); push("\nendobj\n"); };
+      const infoID = 3 + pages.length * 3, count = infoID + 1;
+      push("%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n");
+      object(1, ["<< /Type /Catalog /Pages 2 0 R >>"]);
+      object(2, [`<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(" ")}] >>`]);
+      pages.forEach((page, i) => {
+        const id = 3 + i * 3, content = "q\n595.28 0 0 841.89 0 0 cm\n/Im0 Do\nQ\n", encoded = bytes(content);
+        object(id, [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ${id + 2} 0 R >> >> /Contents ${id + 1} 0 R >>`]);
+        object(id + 1, [`<< /Length ${encoded.length} >>\nstream\n`, encoded, "endstream"]);
+        object(id + 2, [`<< /Type /XObject /Subtype /Image /Width ${DRAW_PDF_W} /Height ${DRAW_PDF_H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.jpeg.length} >>\nstream\n`, page.jpeg, "\nendstream"]);
+      });
+      const utf16 = "feff" + Array.from(String(title), char => Array.from({ length: char.length }, (_, i) => char.charCodeAt(i).toString(16).padStart(4, "0")).join("")).join("");
+      object(infoID, [`<< /Title <${utf16}> /Producer (Midnight Garage Draw) >>`]);
+      const xref = size; push(`xref\n0 ${count}\n0000000000 65535 f \n`);
+      for (let i = 1; i < count; i++) push(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`);
+      push(`trailer\n<< /Size ${count} /Root 1 0 R /Info ${infoID} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+      return new Blob(chunks, { type: "application/pdf" });
+    };
+
+    const showDrawPDFPage=()=>{
+      if(!drawPDFPages.length)return;
+      pdfNode('drawPDFImage').src=drawPDFPages[drawPDFIndex];pdfNode('drawPDFCounter').textContent=`Muka surat ${drawPDFIndex+1} daripada ${drawPDFPages.length}`;
+      pdfNode('drawPDFPrev').disabled=drawPDFIndex===0;pdfNode('drawPDFNext').disabled=drawPDFIndex===drawPDFPages.length-1;
+    };
+    const loadDrawPDFLogo=()=>new Promise(resolve=>{const image=new Image();const timer=setTimeout(()=>resolve(null),3000);image.onload=()=>{clearTimeout(timer);resolve(image);};image.onerror=()=>{clearTimeout(timer);resolve(null);};image.src='logo.png';});
+    const generateDrawPDF=async()=>{
+      if(drawPDFBusy || !drawPDFReady())return;
+      const snapshot=cloneDraw(sharedDraw),selection=pdfNode('drawPDFCategory').value,signature=drawPDFStamp(),button=pdfNode('drawPDFGenerate');
+      drawPDFBusy=true;refreshDrawPDF();clearDrawPDF();
+      try{
+        if(document.fonts?.ready)await document.fonts.ready;
+        const canvas=document.createElement('canvas'),plan=planDrawPDF(snapshot,selection,canvas.getContext('2d')),logo=await loadDrawPDFLogo(),images=[];
+        for(let i=0;i<plan.pages.length;i++){
+          if(!drawPDFReady() || signature!==drawPDFStamp() || !pdfNode('drawPDFDialog').open)throw new Error('Data atau sambungan berubah. Jana semula PDF terkini.');
+          button.textContent=`Menjana ${i+1}/${plan.pages.length}…`;renderDrawPDFPage(snapshot,plan,i,logo,canvas);
+          const preview=canvas.toDataURL('image/jpeg',.95),binary=atob(preview.split(',')[1]);images.push({preview,jpeg:Uint8Array.from(binary,c=>c.charCodeAt(0))});
+          await new Promise(resolve=>setTimeout(resolve,0));
+        }
+        if(!drawPDFReady() || signature!==drawPDFStamp() || !pdfNode('drawPDFDialog').open)throw new Error('Data berubah. Jana semula PDF terkini.');
+        const blob=buildDrawPDFBinary(images,snapshot.appTitle);canvas.width=1;canvas.height=1;
+        drawPDFURL=URL.createObjectURL(blob);drawPDFSignature=signature;drawPDFPages=images.map(x=>x.preview);drawPDFIndex=0;
+        pdfNode('drawPDFSave').href=drawPDFURL;pdfNode('drawPDFSave').download=`Hasil_Draw_${(snapshot.appTitle||'Midnight_Garage').replace(/[^\p{L}\p{N} _-]/gu,'').slice(0,80)}.pdf`;
+        pdfNode('drawPDFOpen').href=drawPDFURL;pdfNode('drawPDFResult').hidden=false;showDrawPDFPage();showToast('PDF sedia untuk disimpan dan dibuka tanpa Internet.');
+      }catch(error){showToast(error.message||'PDF belum dapat dijana. Cuba semula.',true);}
+      finally{drawPDFBusy=false;button.textContent='Jana PDF';refreshDrawPDF();}
+    };
+    pdfNode('drawPDFBtn').addEventListener('click',openDrawPDF);
+    pdfNode('drawPDFGenerate').addEventListener('click',generateDrawPDF);
+    pdfNode('drawPDFCategory').addEventListener('change',()=>{clearDrawPDF();refreshDrawPDF();});
+    pdfNode('drawPDFClose').addEventListener('click',()=>{pdfNode('drawPDFDialog').close();clearDrawPDF();});
+    pdfNode('drawPDFDialog').addEventListener('cancel',()=>clearDrawPDF());
+    pdfNode('drawPDFPrev').addEventListener('click',()=>{if(drawPDFIndex>0){drawPDFIndex--;showDrawPDFPage();}});
+    pdfNode('drawPDFNext').addEventListener('click',()=>{if(drawPDFIndex+1<drawPDFPages.length){drawPDFIndex++;showDrawPDFPage();}});
 
     const categoryTabClick = (event) => {
       const button = event.target.closest('[data-category-index]');
