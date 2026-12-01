@@ -1,0 +1,34 @@
+name: Pulihkan Pages Group Draw
+
+# Jalankan secara manual sekali untuk deployment yang disebut dalam log ralat.
+"on":
+  workflow_dispatch:
+
+# Token sementara workflow ini hanya memerlukan kebenaran GitHub Pages.
+permissions:
+  pages: write
+
+jobs:
+  batalkan-deployment-lama:
+    if: github.repository == 'aizadmidnight-hub/MidnightGarageGroupDrawSystem' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DEPLOYMENT_SHA: c48782d29e179f93763c36ea0303b322422f8016
+    steps:
+      - name: Batalkan deployment Pages yang tersangkut
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --method POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "repos/$GH_REPO/pages/deployments/$DEPLOYMENT_SHA/cancel"
+          {
+            echo "### Permintaan pembatalan diterima oleh GitHub"
+            echo "Deployment: $DEPLOYMENT_SHA"
+            echo "Tunggu sebentar sehingga pembatalan selesai."
+            echo "Kemudian buka pages-build-deployment yang TERKINI dan pilih Re-run failed jobs."
+          } >> "$GITHUB_STEP_SUMMARY"
